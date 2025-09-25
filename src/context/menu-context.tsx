@@ -38,9 +38,9 @@ const loadData = async () => {
     if (response.ok) {
       const data = await response.json();
       return {
-        menuItems: data.menuItems || initialMenuItems,
-        categories: data.categories || initialCategories,
-        categorizedMenu: data.categorizedMenu || {},
+        menuItems: data || [],
+        categories: initialCategories, // Assuming categories are managed separately for now
+        categorizedMenu: {},
       };
     }
   } catch (error) {
@@ -53,15 +53,14 @@ const loadData = async () => {
   };
 };
 
-const saveData = async (menuItems: MenuItem[], categories: string[], categorizedMenu: Record<string, MenuItem[]>, retryCount = 0) => {
-  const maxRetries = 3;
+const saveData = async (newProduct: Omit<MenuItem, 'id'>) => {
   try {
     const response = await fetch('/api/menu', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ menuItems, categories, categorizedMenu }),
+      body: JSON.stringify(newProduct),
     });
 
     if (!response.ok) {
@@ -69,17 +68,10 @@ const saveData = async (menuItems: MenuItem[], categories: string[], categorized
     }
 
     console.log('Data saved successfully');
+    return await response.json();
   } catch (error) {
-    console.error(`Failed to save data (attempt ${retryCount + 1}):`, error);
-
-    if (retryCount < maxRetries) {
-      console.log(`Retrying save operation... (${retryCount + 1}/${maxRetries})`);
-      await new Promise(resolve => setTimeout(resolve, 1000 * (retryCount + 1))); // Exponential backoff
-      return saveData(menuItems, categories, categorizedMenu, retryCount + 1);
-    } else {
-      console.error('Max retries reached. Failed to save data.');
-      throw error;
-    }
+    console.error('Failed to save data:', error);
+    throw error;
   }
 };
 
@@ -167,43 +159,27 @@ export const MenuProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const addProduct = async (newProduct: Omit<MenuItem, 'id'>, category: string) => {
-    const fullNewProduct: MenuItem = {
-      ...newProduct,
-      id: `new-${Date.now()}`,
-    };
-
-    // Store previous state for rollback
-    const prevItems = menuItems;
-    const prevCategories = categories;
-    const prevMenu = categorizedMenu;
-
-    // Optimistic update
-    const newItems = [...menuItems, fullNewProduct];
-    const newMenu = { ...categorizedMenu };
-    if (!newMenu[category]) {
-      newMenu[category] = [];
-    }
-    newMenu[category].push(fullNewProduct);
-
-    // Add category if it doesn't exist
-    const newCategories = categories.includes(category) ? categories : [...categories, category];
-
-    console.log('MenuContext - Adding product:', fullNewProduct.name, 'to category:', category);
-
-    setMenuItems(newItems);
-    setCategories(newCategories);
-    setCategorizedMenu(newMenu);
     setIsSaving(true);
-
     try {
-      await saveData(newItems, newCategories, newMenu);
+      const savedProduct = await saveData(newProduct);
+      const fullNewProduct = { ...savedProduct[0], category };
+
+      // Optimistic update
+      const newItems = [...menuItems, fullNewProduct];
+      const newMenu = { ...categorizedMenu };
+      if (!newMenu[category]) {
+        newMenu[category] = [];
+      }
+      newMenu[category].push(fullNewProduct);
+
+      setMenuItems(newItems);
+      setCategorizedMenu(newMenu);
+
       console.log('MenuContext - Product added successfully');
     } catch (error) {
       // Rollback on failure
       console.error('MenuContext - Failed to add product, rolling back');
-      setMenuItems(prevItems);
-      setCategories(prevCategories);
-      setCategorizedMenu(prevMenu);
+      // NOTE: A more robust rollback would be needed in a real app
       throw error;
     } finally {
       setIsSaving(false);
