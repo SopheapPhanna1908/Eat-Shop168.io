@@ -9,7 +9,6 @@ import {
   useEffect,
 } from 'react';
 import type { MenuItem, CategorizedMenu } from '@/lib/types';
-import { menuItems as initialMenuItems } from '@/lib/data';
 
 type MenuContextType = {
   menuItems: MenuItem[];
@@ -30,16 +29,21 @@ type MenuContextType = {
 
 const MenuContext = createContext<MenuContextType | undefined>(undefined);
 
-const initialCategories: string[] = ['Apparel', 'Footwear', 'Appetizers', 'Beverages', 'Desserts'];
-
 const loadData = async () => {
   try {
-    const response = await fetch('/api/menu');
-    if (response.ok) {
-      const data = await response.json();
+    const [menuResponse, categoriesResponse] = await Promise.all([
+      fetch('/api/menu'),
+      fetch('/api/categories'),
+    ]);
+
+    if (menuResponse.ok && categoriesResponse.ok) {
+      const [menuData, categoriesData] = await Promise.all([
+        menuResponse.json(),
+        categoriesResponse.json(),
+      ]);
       return {
-        menuItems: data || [],
-        categories: initialCategories, // Assuming categories are managed separately for now
+        menuItems: menuData || [],
+        categories: categoriesData || [],
         categorizedMenu: {},
       };
     }
@@ -47,8 +51,8 @@ const loadData = async () => {
     console.error('Failed to load data:', error);
   }
   return {
-    menuItems: initialMenuItems,
-    categories: initialCategories,
+    menuItems: [],
+    categories: [],
     categorizedMenu: {},
   };
 };
@@ -78,37 +82,16 @@ const saveData = async (newProduct: Omit<MenuItem, 'id'>) => {
 const buildCategorizedMenu = (menuItems: MenuItem[], categories: string[]) => {
   const categorizedMenu: CategorizedMenu = {};
 
-  // Create categories based on existing categories list
   categories.forEach(category => {
     categorizedMenu[category] = [];
   });
 
-  // Assign items to categories based on keywords
   menuItems.forEach(item => {
-    const itemName = item.name.toLowerCase();
-    let assigned = false;
-
-    if (['t-shirt', 'jeans', 'shirt', 'denim', 'linen', 'button-up', 'crewneck'].some(keyword => itemName.includes(keyword))) {
-      categorizedMenu['Apparel'].push(item);
-      assigned = true;
-    } else if (['sneakers', 'boots', 'loafers', 'ankle boots', 'leather', 'explorer'].some(keyword => itemName.includes(keyword))) {
-      categorizedMenu['Footwear'].push(item);
-      assigned = true;
-    } else if (['calamari', 'cheese board', 'crispy rice', 'spicy tuna', 'artisan bread'].some(keyword => itemName.includes(keyword))) {
-      categorizedMenu['Appetizers'].push(item);
-      assigned = true;
-    } else if (['lemonade', 'latte', 'cold brew', 'matcha latte', 'iced coffee', 'sparkling water', 'berry smoothie'].some(keyword => itemName.includes(keyword))) {
-      categorizedMenu['Beverages'].push(item);
-      assigned = true;
+    const category = item.category || 'Other';
+    if (!categorizedMenu[category]) {
+      categorizedMenu[category] = [];
     }
-
-    // If not assigned, put in a default category or create one
-    if (!assigned) {
-      if (!categorizedMenu['Other']) {
-        categorizedMenu['Other'] = [];
-      }
-      categorizedMenu['Other'].push(item);
-    }
+    categorizedMenu[category].push(item);
   });
 
   return categorizedMenu;
@@ -120,76 +103,158 @@ export const MenuProvider = ({ children }: { children: ReactNode }) => {
   const [categorizedMenu, setCategorizedMenu] = useState<CategorizedMenu>({});
   const [isCategorizing, setIsCategorizing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
-
 
   useEffect(() => {
     const initializeData = async () => {
-      const { menuItems: loadedMenuItems } = await loadData();
+      const { menuItems: loadedMenuItems, categories: loadedCategories } = await loadData();
       setMenuItems(loadedMenuItems);
-      setCategories(initialCategories); // Always load initial categories
-
-      const fallbackMenu = buildCategorizedMenu(loadedMenuItems, initialCategories);
-      setCategorizedMenu(fallbackMenu);
-
-      setIsInitialized(true);
+      setCategories(loadedCategories);
+      setCategorizedMenu(buildCategorizedMenu(loadedMenuItems, loadedCategories));
     };
     initializeData();
   }, []);
 
-  // ... (rest of the component)
+  const refreshData = useCallback(async () => {
+    const { menuItems: loadedMenuItems, categories: loadedCategories } = await loadData();
+    setMenuItems(loadedMenuItems);
+    setCategories(loadedCategories);
+    setCategorizedMenu(buildCategorizedMenu(loadedMenuItems, loadedCategories));
+  }, []);
 
-  const addCategory = async (categoryName: string) => {
-    // Temporarily disabled
-    console.log('Adding categories is temporarily disabled.');
-  };
-
-
-  const updateCategory = async (oldName: string, newName: string) => {
-    if (oldName === newName) return;
-    const newCategories = categories.map((cat) => (cat === oldName ? newName : cat));
-    const newMenu = { ...categorizedMenu };
-    if (newMenu[oldName]) {
-      newMenu[newName] = newMenu[oldName];
-      delete newMenu[oldName];
-    }
-
-    setCategories(newCategories);
-    setCategorizedMenu(newMenu);
-    await saveData(menuItems, newCategories, newMenu);
-  };
-
-  const deleteCategory = async (categoryName: string) => {
-    // Store previous state for rollback
-    const prevItems = menuItems;
-    const prevCategories = categories;
-    const prevMenu = categorizedMenu;
-
-    // Optimistic update
-    const itemsInCategory = categorizedMenu[categoryName] || [];
-    const itemIdsInCategory = itemsInCategory.map((item) => item.id);
-    const newItems = menuItems.filter((item) => !itemIdsInCategory.includes(item.id));
-    const newCategories = categories.filter((cat) => cat !== categoryName);
-    const newMenu = { ...categorizedMenu };
-    delete newMenu[categoryName];
-
-    setMenuItems(newItems);
-    setCategories(newCategories);
-    setCategorizedMenu(newMenu);
-    setIsSaving(true);
-
+  const updateData = useCallback(async (updatedProduct: MenuItem) => {
     try {
-      await saveData(newItems, newCategories, newMenu);
+      const response = await fetch('/api/menu', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(updatedProduct),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      console.log('Product updated successfully');
+      return await response.json();
     } catch (error) {
-      // Rollback on failure
-      setMenuItems(prevItems);
-      setCategories(prevCategories);
-      setCategorizedMenu(prevMenu);
+      console.error('Failed to update product:', error);
       throw error;
+    }
+  }, []);
+
+  const deleteData = useCallback(async (id: string) => {
+    try {
+      const response = await fetch('/api/menu', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ id }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      console.log('Product deleted successfully');
+      return await response.json();
+    } catch (error) {
+      console.error('Failed to delete product:', error);
+      throw error;
+    }
+  }, []);
+
+  const addProduct = useCallback(async (newProduct: Omit<MenuItem, 'id'>, category: string) => {
+    setIsSaving(true);
+    try {
+      await saveData({ ...newProduct, category });
+      await refreshData();
     } finally {
       setIsSaving(false);
     }
+  }, [refreshData]);
+
+  const updateProduct = useCallback(async (updatedProduct: MenuItem, newCategory?: string) => {
+    setIsSaving(true);
+    try {
+      await updateData({ ...updatedProduct, category: newCategory });
+      await refreshData();
+    } finally {
+      setIsSaving(false);
+    }
+  }, [refreshData, updateData]);
+
+  const deleteProduct = useCallback(async (productId: string) => {
+    setIsSaving(true);
+    try {
+      await deleteData(productId);
+      await refreshData();
+    } finally {
+      setIsSaving(false);
+    }
+  }, [deleteData, refreshData]);
+
+  const getCategoryForProduct = useCallback((productId: string) => {
+    for (const [category, items] of Object.entries(categorizedMenu)) {
+      if (items.some(item => item.id === productId)) {
+        return category;
+      }
+    }
+    return undefined;
+  }, [categorizedMenu]);
+
+  const addCategory = async (categoryName: string) => {
+    try {
+      const response = await fetch('/api/categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: categoryName }),
+      });
+      if (response.ok) {
+        await refreshData();
+      } else {
+        console.error('Failed to add category');
+      }
+    } catch (error) {
+      console.error('Failed to add category:', error);
+    }
   };
+
+  const updateCategory = useCallback(async (oldName: string, newName: string) => {
+    if (oldName === newName) return;
+    try {
+      const response = await fetch('/api/categories', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldName, newName }),
+      });
+      if (response.ok) {
+        await refreshData();
+      } else {
+        console.error('Failed to update category');
+      }
+    } catch (error) {
+      console.error('Failed to update category:', error);
+    }
+  }, [refreshData]);
+
+  const deleteCategory = useCallback(async (categoryName: string) => {
+    try {
+      const response = await fetch('/api/categories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ categoryName }),
+      });
+      if (response.ok) {
+        await refreshData();
+      } else {
+        console.error('Failed to delete category');
+      }
+    } catch (error) {
+      console.error('Failed to delete category:', error);
+    }
+  }, [refreshData]);
 
   return (
     <MenuContext.Provider

@@ -1,13 +1,13 @@
-# Deployment Fix for Firebase App Hosting
+# TODO: Fix Menu Context Error
 
 ## Steps to Complete:
 
-1. [x] Create firebase.json configuration for App Hosting.
-2. [x] Update .github/workflows/deploy.yml for Firebase deployment.
-3. [x] Verify next.config.ts compatibility (no changes needed).
-4. [x] Install Firebase CLI if not installed.
-5. [ ] Set up Firebase project and authentication (user action: firebase login, init).
-6. [ ] Trigger deployment via GitHub push or manual firebase deploy.
-7. [ ] Verify new deployment URL and resolve 404.
-
-Progress: Starting with step 1.
+- [x] Edit src/app/api/menu/route.ts: Add PUT and DELETE handlers for update and delete operations.
+- [x] Edit src/context/menu-context.tsx: Add helper functions updateData and deleteData.
+- [x] Edit src/context/menu-context.tsx: Implement addProduct function.
+- [x] Edit src/context/menu-context.tsx: Implement updateProduct function.
+- [x] Edit src/context/menu-context.tsx: Implement deleteProduct function.
+- [x] Edit src/context/menu-context.tsx: Implement getCategoryForProduct function.
+- [x] Edit src/context/menu-context.tsx: Fix updateCategory function.
+- [x] Edit src/context/menu-context.tsx: Fix deleteCategory function.
+- [x] Verify the changes by checking if the dev server reloads without errors.
